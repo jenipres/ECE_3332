@@ -1,0 +1,276 @@
+[
+  {
+    "id": "743b8fd7d3144946",
+    "type": "tab",
+    "label": "Ultron | Tesseract + Google Translate",
+    "disabled": false,
+    "info": "Adapted from teammate Flow 4. POST /ultron-translate accepts OCR text from Ultron PC Python server. Keeps manual text-entry and /translation endpoint. Never embeds API keys.",
+    "env": [
+      {
+        "name": "ULTRON_TRANSLATE_MODE",
+        "value": "demo",
+        "type": "str"
+      }
+    ]
+  },
+  {
+    "id": "a93b283e0f144a42",
+    "type": "http in",
+    "z": "743b8fd7d3144946",
+    "name": "POST /ultron-translate (OCR text)",
+    "x": 170,
+    "y": 180,
+    "url": "/ultron-translate",
+    "method": "post",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "wires": [
+      [
+        "b7458e8697fa46f8"
+      ]
+    ]
+  },
+  {
+    "id": "c5a3256fe58d470c",
+    "type": "http in",
+    "z": "743b8fd7d3144946",
+    "name": "POST /set-text (manual form)",
+    "x": 175,
+    "y": 340,
+    "url": "/set-text",
+    "method": "post",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "wires": [
+      [
+        "b7458e8697fa46f8"
+      ]
+    ]
+  },
+  {
+    "id": "b7458e8697fa46f8",
+    "type": "function",
+    "z": "743b8fd7d3144946",
+    "name": "Prepare Google translation (demo / live)",
+    "x": 445,
+    "y": 260,
+    "func": "const p = (msg.payload && typeof msg.payload === \"object\") ? msg.payload : {};\nconst source = String(p.source_text || p.sourceText || \"\").trim();\nconst mode = String(env.get(\"ULTRON_TRANSLATE_MODE\") || \"demo\").trim().toLowerCase();\nconst apiKey = String(env.get(\"GOOGLE_TRANSLATE_API_KEY\") || \"\").trim();\n\nfunction error(status, message, httpCode) {\n    msg.statusCode = httpCode;\n    msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\", \"Cache-Control\":\"no-store\"};\n    msg.payload = {ok:false, status:status, message:message, source_text:source, translated_text:\"\"};\n    return [null, msg];\n}\nif (!source) return error(\"no_text\", \"No text was recognized by Tesseract\", 422);\nif (source.length > 3000) return error(\"too_long\", \"OCR text exceeds limit\", 413);\n// The Python server selects the target language for bidirectional Live mode.\nconst target = String(p.target_language || p.targetLanguage || \"en\").trim().toLowerCase();\nif (!/^[a-z]{2,3}(?:-[a-z]{2,4})?$/.test(target)) {\n    return error(\"invalid_target\", \"Invalid target language code\", 400);\n}\nmsg.targetLanguage = target;\nmsg.originalText = source;\n\nif (mode === \"demo\") {\n    msg.statusCode = 200;\n    msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\", \"Cache-Control\":\"no-store\"};\n    msg.payload = {ok:true, status:\"ready\", source_language:\"demo\", target_language:target,\n        source_text:source, translated_text:\"DEMO ONLY - \" + target.toUpperCase(), updated_at:new Date().toISOString()};\n    global.set(\"latestTranslation\", msg.payload);\n    return [null, msg];\n}\nif (mode !== \"google\") return error(\"bad_mode\", \"Mode must be demo or google\", 500);\nif (!apiKey) return error(\"missing_api_key\", \"Set GOOGLE_TRANSLATE_API_KEY before starting Node-RED\", 503);\n\nmsg.url = \"https://translation.googleapis.com/language/translate/v2?key=\" + encodeURIComponent(apiKey);\nmsg.headers = {\"Content-Type\":\"application/json\"};\nmsg.payload = JSON.stringify({q:source, target:target, format:\"text\"});\ndelete msg.statusCode;\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "wires": [
+      [
+        "cc3fb04254c0442a"
+      ],
+      [
+        "b1f626ff5da4411f"
+      ]
+    ]
+  },
+  {
+    "id": "cc3fb04254c0442a",
+    "type": "http request",
+    "z": "743b8fd7d3144946",
+    "name": "Google Cloud Translation v2",
+    "x": 735,
+    "y": 190,
+    "method": "POST",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "wires": [
+      [
+        "b4f51d4600114d4e"
+      ]
+    ]
+  },
+  {
+    "id": "b4f51d4600114d4e",
+    "type": "function",
+    "z": "743b8fd7d3144946",
+    "name": "Return target language translation + store latest",
+    "x": 1010,
+    "y": 190,
+    "func": "const response = (msg.payload && typeof msg.payload === \"object\") ? msg.payload : {};\nconst entry = response.data && Array.isArray(response.data.translations)\n    ? response.data.translations[0] : null;\nconst ok = Number(msg.statusCode) === 200 && entry && typeof entry.translatedText === \"string\" && entry.translatedText.trim();\nlet result;\nif (ok) {\n    // Google may return HTML character entities (especially apostrophes).\n    const decoded = String(entry.translatedText)\n        .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))\n        .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))\n        .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\")\n        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\n    result = {ok:true, status:\"ready\", source_language:entry.detectedSourceLanguage || \"auto\",\n        target_language:msg.targetLanguage || \"en\", source_text:msg.originalText || \"\", translated_text:decoded,\n        updated_at:new Date().toISOString()};\n    global.set(\"latestTranslation\", result);\n    msg.statusCode = 200;\n} else {\n    const detail = response.error && response.error.message || \"Google did not return translated text\";\n    node.warn(\"Google Translate failed: \" + detail);\n    result = {ok:false, status:\"translation_error\", source_text:msg.originalText || \"\",\n        translated_text:\"\", message:String(detail).slice(0,180)};\n    global.set(\"latestTranslation\", result);\n    msg.statusCode = 502;\n}\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\", \"Cache-Control\":\"no-store\"};\nmsg.payload = result;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "wires": [
+      [
+        "b1f626ff5da4411f"
+      ]
+    ]
+  },
+  {
+    "id": "b1f626ff5da4411f",
+    "type": "http response",
+    "z": "743b8fd7d3144946",
+    "name": "Respond to Ultron / manual form",
+    "x": 1250,
+    "y": 270,
+    "statusCode": "",
+    "headers": {},
+    "wires": []
+  },
+  {
+    "id": "fea79a9a062f4d27",
+    "type": "http in",
+    "z": "743b8fd7d3144946",
+    "name": "GET /text-entry",
+    "x": 150,
+    "y": 490,
+    "url": "/text-entry",
+    "method": "get",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "wires": [
+      [
+        "32dc01be17444c2d"
+      ]
+    ]
+  },
+  {
+    "id": "32dc01be17444c2d",
+    "type": "template",
+    "z": "743b8fd7d3144946",
+    "name": "Teammate text-entry test page",
+    "x": 425,
+    "y": 490,
+    "field": "payload",
+    "fieldType": "msg",
+    "format": "handlebars",
+    "syntax": "mustache",
+    "template": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>ESP32 Translation Prototype</title>\n  <style>\n    body {\n      font-family: Arial, sans-serif;\n      max-width: 680px;\n      margin: 40px auto;\n      padding: 0 20px;\n      background: #f5f5f5;\n      color: #1f2937;\n    }\n\n    .card {\n      background: white;\n      border-radius: 12px;\n      padding: 28px;\n      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);\n    }\n\n    h1 {\n      margin-top: 0;\n      font-size: 1.55rem;\n    }\n\n    label {\n      display: block;\n      margin-top: 18px;\n      margin-bottom: 8px;\n      font-weight: 600;\n    }\n\n    textarea,\n    select,\n    button {\n      width: 100%;\n      box-sizing: border-box;\n      font: inherit;\n      padding: 12px;\n      border-radius: 8px;\n    }\n\n    textarea,\n    select {\n      border: 1px solid #9ca3af;\n      background: white;\n    }\n\n    textarea {\n      min-height: 110px;\n      resize: vertical;\n    }\n\n    button {\n      margin-top: 22px;\n      border: 0;\n      background: #2563eb;\n      color: white;\n      font-weight: 700;\n      cursor: pointer;\n    }\n\n    button:hover {\n      background: #1d4ed8;\n    }\n\n    .hint {\n      margin-top: 16px;\n      color: #4b5563;\n      font-size: 0.9rem;\n    }\n\n    code {\n      background: #e5e7eb;\n      padding: 2px 5px;\n      border-radius: 4px;\n    }\n  </style>\n</head>\n<body>\n  <main class=\"card\">\n    <h1>Ultron • Google Translation Test</h1>\n\n    <form action=\"/set-text\" method=\"post\">\n      <label for=\"sourceText\">Foreign text</label>\n      <textarea\n        id=\"sourceText\"\n        name=\"sourceText\"\n        placeholder=\"Example: ¿Dónde está la estación?\"\n        required\n      ></textarea>\n\n      <label for=\"targetLanguage\">Display language</label>\n      <select id=\"targetLanguage\" name=\"targetLanguage\">\n        <option value=\"en\">English</option>\n      </select>\n\n      <button type=\"submit\">Send to ESP32</button>\n    </form>\n\n    <p class=\"hint\">\n      This page is for testing Google translation. For the glasses, say\n      Wake up, then Translate; Ultron will use the last saved photo.\n    </p>\n  </main>\n</body>\n</html>",
+    "output": "str",
+    "wires": [
+      [
+        "ced34831d0c7410f"
+      ]
+    ]
+  },
+  {
+    "id": "ced34831d0c7410f",
+    "type": "http response",
+    "z": "743b8fd7d3144946",
+    "name": "Show manual test page",
+    "x": 745,
+    "y": 490,
+    "statusCode": "",
+    "headers": {},
+    "wires": []
+  },
+  {
+    "id": "d9776b7718c74799",
+    "type": "http in",
+    "z": "743b8fd7d3144946",
+    "name": "GET /translation",
+    "x": 155,
+    "y": 620,
+    "url": "/translation",
+    "method": "get",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "wires": [
+      [
+        "4537862f48fa41e3"
+      ]
+    ]
+  },
+  {
+    "id": "4537862f48fa41e3",
+    "type": "function",
+    "z": "743b8fd7d3144946",
+    "name": "Return latest translation",
+    "x": 425,
+    "y": 620,
+    "func": "msg.statusCode=200;\nmsg.headers={\"Content-Type\":\"application/json; charset=utf-8\", \"Cache-Control\":\"no-store\"};\nmsg.payload=global.get(\"latestTranslation\") || {ok:false,status:\"no_translation\",translated_text:\"No translation yet\"};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "wires": [
+      [
+        "8970cd40b9fa4a5a"
+      ]
+    ]
+  },
+  {
+    "id": "8970cd40b9fa4a5a",
+    "type": "http response",
+    "z": "743b8fd7d3144946",
+    "name": "Return JSON translation",
+    "x": 740,
+    "y": 620,
+    "statusCode": "",
+    "headers": {},
+    "wires": []
+  },
+  {
+    "id": "f6d919a85c884268",
+    "type": "http in",
+    "z": "743b8fd7d3144946",
+    "name": "GET /ultron-translation-health",
+    "x": 165,
+    "y": 740,
+    "url": "/ultron-translation-health",
+    "method": "get",
+    "upload": false,
+    "skipBodyParsing": false,
+    "swaggerDoc": "",
+    "wires": [
+      [
+        "e36a98e3d9bd4088"
+      ]
+    ]
+  },
+  {
+    "id": "e36a98e3d9bd4088",
+    "type": "function",
+    "z": "743b8fd7d3144946",
+    "name": "Show mode and readiness",
+    "x": 455,
+    "y": 740,
+    "func": "const mode=String(env.get(\"ULTRON_TRANSLATE_MODE\") || \"demo\").toLowerCase();\nconst hasKey=Boolean(String(env.get(\"GOOGLE_TRANSLATE_API_KEY\") || \"\").trim());\nmsg.statusCode=200;\nmsg.headers={\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\"};\nmsg.payload={ok:true, service:\"ultron-translate\", mode:mode, api_key_configured:hasKey};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "wires": [
+      [
+        "668c4362c73548dd"
+      ]
+    ]
+  },
+  {
+    "id": "668c4362c73548dd",
+    "type": "http response",
+    "z": "743b8fd7d3144946",
+    "name": "Return service health",
+    "x": 750,
+    "y": 740,
+    "statusCode": "",
+    "headers": {},
+    "wires": []
+  }
+]

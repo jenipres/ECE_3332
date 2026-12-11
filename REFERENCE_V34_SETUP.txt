@@ -1,0 +1,134 @@
+ULTRON V3.4 — FINAL INTEGRATION
+TESSERACT OCR + TEAMMATE NODE-RED GOOGLE TRANSLATE + OLED HUD
+======================================================================
+
+WHAT YOU ASKED FOR:
+  Wake up -> Snap        Capture a new OV5640 photo and save it on PC.
+  Wake up -> Translate   Reuse that SAME stored photo (NO new capture),
+                         extract words locally with Tesseract, send TEXT to
+                         Node-RED /ultron-translate, translate to English,
+                         and display English on the 128x32 HUD.
+
+The existing voice commands (Record, Playback, Status, Snap), wake phrase,
+streaming prompts, continuous command-mode listening, diagnostic dashboard,
+and GPIO41 camera button are retained from V3.3. This is an untested
+integration for your specific PCB; please backup before flashing.
+
+WHY THE TEAMMATE FILES NEEDED ADAPTATION:
+- message (2).txt: Tesseract code repeatedly GETs ESP32 /status and /photo,
+  flips JPEG, and shows OpenCV windows. We reused its grayscale, 1.25x,
+  CLAHE, confidence 65, eng+spa, PSM 11 in ultron_ocr_tesseract.py, but
+  now it runs ON DEMAND on the already saved PC image.
+- message (1).txt: Node-RED Flow 4 Google Translation, manual text-entry page,
+  GET /translation. Its POST /read-camera exec references the teammate's
+  capture_ocr_once.py on a different PC; that script was NOT provided.
+  We replaced that branch with POST /ultron-translate that receives OCR text
+  directly; GET /text-entry, POST /set-text, and GET /translation are preserved.
+- API KEY SECURITY: The supplied original Flow 4 has a Cloud Translate API key
+  literally in its HTTP Request node URL. This release deliberately EXCLUDES
+  that key. Rotate/restrict it in Google Cloud and use a new key as described.
+
+INSTALL 1 — PC FILES
+1. Make a BACKUP of your current V3.3 FINAL Arduino folder and Python server.
+2. Extract this ZIP into a NEW directory (suggest Ultron_Final).
+3. COPY your existing Vosk model folder (vosk-model-small-en-us-0.15 or .22)
+   into the same directory as ultron_pc_server.py.
+4. The prompts/ directory already includes replacement voice prompts.
+   If you prefer your old custom recordings, copy them into prompts/ instead.
+5. In Command Prompt from the extracted directory run:
+     py -m pip install -r requirements.txt
+
+INSTALL 2 — TESSERACT FOR WINDOWS
+6. Install Tesseract OCR separately (pip install pytesseract is NOT enough):
+     https://github.com/UB-Mannheim/tesseract/wiki
+   Install English AND Spanish OCR language data (eng, spa).
+   Typically the program is at:
+     C:\Program Files\Tesseract-OCR\tesseract.exe
+   Check installation:
+     "C:\Program Files\Tesseract-OCR\tesseract.exe" --version
+     "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs
+   Make sure BOTH eng and spa appear.
+   If installed elsewhere:
+     set ULTRON_TESSERACT_EXE=C:\your\path\tesseract.exe
+   Optional FIRST-TIME DEBUG settings (same Command Prompt):
+     set ULTRON_OCR_FLIP=0
+     set ULTRON_OCR_MIN_CONFIDENCE=65
+     set ULTRON_OCR_LANGUAGES=eng+spa
+     set ULTRON_OCR_DEBUG_IMAGE=1
+   If images are mirrored, change ULTRON_OCR_FLIP=1 (avoid double flipping).
+   Annotated OCR photos appear in photos/ocr_debug/.
+
+INSTALL 3 — NODE-RED (ON THE SAME PC)
+7. Start Node-RED and open http://127.0.0.1:1880 .
+8. Import Ultron_Teammate_NodeRED_Final_Flow.json, then Deploy.
+   IMPORTANT: disable/delete teammate's OLD Flow 4 BEFORE importing this one,
+   because both use GET /text-entry, POST /set-text, and GET /translation.
+   The OLD /read-image demo flow is NOT used by this version.
+9. Node-RED final flow defaults to 'demo' mode. You can test the request
+   path first without Google Cloud. The Google API is used only in 'google'.
+
+INSTALL 4 — RUN BOTH SERVERS
+10. In Command Prompt window #1 run:
+      node-red
+    (Keep Node-RED running; if already running do not start a second copy.)
+11. In Command Prompt window #2, inside your Ultron_Final directory:
+      set ULTRON_TRANSLATE_BACKEND=tesseract_nodered
+      set ULTRON_NODE_RED_URL=http://127.0.0.1:1880/ultron-translate
+      py ultron_pc_server.py
+12. Check Node-RED ready at:
+      http://127.0.0.1:1880/ultron-translation-health
+    It should show service 'ultron-translate', mode 'demo'.
+13. Copy FINAL/FINAL.ino and FINAL/dashboard_page.h together into your
+    Arduino sketch directory, compile & upload. Connect PC to ESP32 Wi-Fi
+    SmartGlasses_Debug (PC 192.168.4.2, ESP32 192.168.4.1).
+
+TEST (DEMO FIRST)
+14. Say: 'Wake up' -> 'Snap' (or use GPIO41 / dashboard Capture).
+    Check the saved JPEG at http://192.168.4.2:5000/latest-photo .
+15. Say: 'Wake up' -> 'Translate' ONCE. The camera must NOT initialize again.
+    Python runs real Tesseract and sends detected OCR text to Node-RED.
+    Node-RED demo replies 'HELLO WORLD - DEMO ONLY' on the OLED.
+    If Tesseract cannot read text, the HUD says 'No readable text'.
+    Do NOT confuse a demo translation with real Google translation.
+
+ENABLE LIVE GOOGLE TRANSLATION (AFTER DEMO TEST)
+16. In Google Cloud enable Cloud Translation API (Basic v2), billing and
+    suitable API-key restrictions. Rotate the API key exposed in the team's
+    original Node-RED flow; NEVER paste the key into published/exported flows.
+17. Stop Node-RED. In the same CMD window where Node-RED will start:
+      set GOOGLE_TRANSLATE_API_KEY=PASTE_YOUR_NEW_KEY_HERE
+      node-red
+    (Do NOT include quotation marks around the key, and do not share CMD logs
+    containing credentials.)
+18. In the Node-RED editor, double-click the flow TAB, edit environment
+    variable ULTRON_TRANSLATE_MODE from 'demo' to 'google', and Deploy.
+19. Open /ultron-translation-health: mode 'google', api_key_configured true.
+20. Snap a photo of Spanish printed text, then Translate (separate commands).
+    The PC must have internet access while connected to the glasses' SoftAP;
+    connect to Ethernet or another adapter if necessary.
+
+SUPPORT / TROUBLESHOOTING
+- Tesseract error: missing spa: install spa.traineddata or use
+      set ULTRON_OCR_LANGUAGES=eng
+  (English-only OCR may have poor Spanish results; install spa preferred.)
+- No readable text: focus camera on large printed characters; change PSM 11
+  to 6 via ULTRON_OCR_PSM=6 for blocks of text; review annotated debug JPEG.
+- OCR reversed: set ULTRON_OCR_FLIP=1 then restart Python server.
+- Node-RED connection refused: run node-red and import/deploy the flow.
+- Google API error: check cloud billing, new API key, internet, and flow mode.
+- If photos are blurry, increase camera resolution to VGA cautiously: N8
+  has no PSRAM, higher sizes can cause frame buffer malloc failures.
+- Translation >4 OLED rows will be truncated (128x32 display), while the full
+  English result is printed in Python and exposed at /translation on Node-RED.
+- More than one Python server instance on port 5000 will fail to start.
+- The original node's Piper TTS was not merged, because you requested HUD text
+  and the existing Ultron speaker/voice prompts should not be affected.
+
+FILES
+- FINAL/FINAL.ino + FINAL/dashboard_page.h — V3.4 firmware, display errors
+- ultron_pc_server.py — Vosk server, latest photo, local OCR->Node-RED backend
+- ultron_ocr_tesseract.py — teammate-based OpenCV/Tesseract OCR
+- Ultron_Teammate_NodeRED_Final_Flow.json — importable Node-RED flow
+- prompts/*.wav — voice prompts for existing commands
+- requirements.txt — Python packages (Tesseract app must be installed too)
+- photos/ — placeholder for saved JPEGs

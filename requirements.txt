@@ -1,0 +1,5 @@
+vosk
+numpy
+opencv-python
+pytesseract
+Pillow>=10.0
